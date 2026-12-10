@@ -300,6 +300,7 @@ tray.add(part(slab(roundRect(W, H, R), 1.1, -5), sheet));
 }
 
 // the disc: label and data faces (one shader), a polished edge, a clear hub
+const HOLO = !!window.VV_HOLO || new URLSearchParams(location.search).has('holo');
 const discUniforms = {
   uArt: { value: null },
   uRelief: { value: null },
@@ -312,6 +313,9 @@ const discUniforms = {
   uLight: { value: 0.32 },   // how much of the room's light falls on the print
   uMirror: { value: 0.9 },  // how bright the room looks in the silver
   uRainbow: { value: 2.0 },  // the tracks' colours
+  uHolo: { value: HOLO ? 1 : 0 },   // /holo: the label is a parallax hologram of 3D shapes
+  uShape: { value: 0 },             // which shapes (one set per release)
+  uDepth: { value: 15.0 },          // how deep the hologram's scene is, in mm
 };
 const discShader = {
   vertexShader: /* glsl */`
@@ -347,6 +351,9 @@ const discShader = {
     uniform float uLight;
     uniform float uMirror;
     uniform float uRainbow;
+    uniform float uHolo;
+    uniform float uShape;
+    uniform float uDepth;
     varying vec3 vWorld;
     varying vec3 vN;
     varying vec3 vRad;
@@ -381,6 +388,59 @@ const discShader = {
       return c;
     }
 
+    // --- /holo: a hologram of 3D shapes, after Hans Chiu's burned DVDs (image + depth -> a view per angle) ---
+    float hash2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+    float stairs(float x, float n) { float v = x * n; return (floor(v) + smoothstep(0.0, 0.22, fract(v))) / n; }
+    // the scene's height (0 deep .. 1 near) at a point of the disc, in mm
+    float shapes(vec2 p) {
+      if (uShape < 0.5) {            // stepped temples, with stairs up each side
+        vec2 g = p / 27.0 + 0.5; vec2 id = floor(g); vec2 f = fract(g) - 0.5;
+        float k = hash2(id);
+        float d = clamp(1.0 - 2.15 * max(abs(f.x), abs(f.y)), 0.0, 1.0);
+        float h = stairs(d, 3.0 + floor(k * 3.0));
+        float ramp = (1.0 - smoothstep(0.035, 0.05, min(abs(f.x), abs(f.y)))) * stairs(d, 12.0);
+        return max(h, ramp * 0.98) * (0.5 + 0.5 * k);
+      } else if (uShape < 1.5) {     // domes: two sizes of bubbles, packed
+        float h = 0.0;
+        for (int i = 0; i < 2; i++) {
+          float sc = i == 0 ? 21.0 : 9.5;
+          vec2 g = p / sc + float(i) * 0.37; vec2 id = floor(g);
+          for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+            vec2 c = id + vec2(float(x), float(y));
+            vec2 o = c + 0.5 + 0.3 * (vec2(hash2(c), hash2(c + 7.7)) - 0.5);
+            float rr = 0.34 + 0.22 * hash2(c + 3.1);
+            float d = length(g - o) / rr;
+            h = max(h, sqrt(max(1.0 - d * d, 0.0)) * rr * (i == 0 ? 1.55 : 1.0));
+          }
+        }
+        return h;
+      } else if (uShape < 2.5) {     // a twisted shell: spiral ridges round the disc, rippled
+        float r = length(p), a = atan(p.y, p.x);
+        float w = sin(r * 0.42 - a * 3.0) * 0.5 + 0.5;
+        float rib = sin(a * 24.0 + r * 0.25) * 0.5 + 0.5;
+        return pow(w, 1.6) * (0.75 + 0.25 * rib) * smoothstep(20.0, 30.0, r);
+      }
+      // crystals: facets from folded planes
+      vec2 q = p / 17.0; float h = 0.0;
+      for (int i = 0; i < 5; i++) {
+        float a = float(i) * 1.2566 + 0.3;
+        vec2 dv = vec2(cos(a), sin(a));
+        h = max(h, 1.0 - abs(fract(dot(q, dv) * 0.5 + hash2(vec2(float(i), 3.0))) - 0.5) * 2.0 - 0.18 * float(i));
+      }
+      return clamp(h, 0.0, 1.0);
+    }
+    float sceneH(vec2 p) {
+      float h = shapes(p) * 0.62;
+      if (uStickers > 0.5) {         // the release's stickers, floating over the shapes as pillows
+        vec2 uv = p / (2.0 * ${DISC.toFixed(1)}) + 0.5;
+        vec4 art = textureLod(uArt, uv, 1.5);
+        float pil = textureLod(uRelief, uv, 3.0).r;
+        float lum = dot(art.rgb, vec3(0.299, 0.587, 0.114));   // the picture itself, embossed on the sticker's top
+        h = mix(h, 0.7 + 0.2 * pil + 0.1 * lum, smoothstep(0.35, 0.65, art.a));
+      }
+      return h;
+    }
+
     void main() {
       vec3 N = normalize(vN);
       vec3 V = normalize(cameraPosition - vWorld);
@@ -401,7 +461,53 @@ const discShader = {
       float stack = smoothstep(17.0 - aa, 17.0 + aa, r) * (1.0 - smoothstep(19.2 - aa, 19.2 + aa, r));
       vec3 col = mix(silver, room(N, 5.0) * uLight * 0.8 + room(R, 2.5) * 0.12 * uMirror, stack * 0.9);
 
-      if (uFace > 0.5 && uStickers > 0.5) {
+      if (uFace > 0.5 && uHolo > 0.5) {
+        // Each point of a burned disc sends a different picture to each angle, so the scene has parallax: here a
+        // ray from the eye is walked down through a height field under (and a little over) the disc's face.
+        vec3 Tx = normalize(vTx), Ty = normalize(vTy);
+        vec3 vt = vec3(dot(V, Tx), dot(V, Ty), max(dot(V, N), 0.22));
+        vec2 slope = -vt.xy / vt.z * uDepth;
+        const float LIFT = 0.42;     // the plane of the disc sits this far down the scene: the tops float over it
+        float d = 0.0, pd = 0.0; vec2 hp = vLocal;
+        for (int i = 0; i < 28; i++) {
+          d = float(i) / 27.0;
+          hp = vLocal + slope * (d - LIFT);
+          if (1.0 - d <= sceneH(hp)) break;
+          pd = d;
+        }
+        for (int i = 0; i < 4; i++) {   // refine between the last two steps
+          float md = 0.5 * (pd + d);
+          if (1.0 - md <= sceneH(vLocal + slope * (md - LIFT))) d = md; else pd = md;
+        }
+        hp = vLocal + slope * (d - LIFT);
+        float h0 = sceneH(hp);
+        float e = 0.7;
+        float hx = sceneH(hp + vec2(e, 0.0)), hy = sceneH(hp + vec2(0.0, e));
+        vec3 n = normalize(vec3(-(hx - h0) / e * uDepth, -(hy - h0) / e * uDepth, 1.0));
+        vec3 Ns = normalize(Tx * n.x + Ty * n.y + N * n.z);
+        // the picture is made of light the gratings throw from the lamps: each lamp shades the shapes, in the
+        // colour its angle picks from the spectrum, so the whole scene slides through the rainbow as it turns
+        vec3 img = vec3(0.0);
+        for (int i = 0; i < 6; i++) {
+          vec3 s = uLampDir[i] + V;
+          // burned gratings are tuned so some colour always reaches the eye: which one slides with the angle
+          // across the tracks, and with the shape's height
+          float nm = 425.0 + 250.0 * fract(dot(s, radial) * 1.15 + dot(s, along) * 0.4 + h0 * 0.3 + float(i) * 0.17);
+          vec3 tintc = mix(vec3(0.8, 0.86, 1.0), hue(nm) * 1.5, 0.85);
+          float lit = pow(max(dot(Ns, normalize(s)), 0.0), 3.0) + 0.3 * max(dot(Ns, uLampDir[i]), 0.0);
+          img += tintc * lit * uLampPower[i];
+        }
+        // the colours part at the edges, as each wavelength leaves at its own angle
+        vec2 fr = normalize(slope + vec2(1e-4)) * 0.9;
+        float fringe = sceneH(hp + fr) - sceneH(hp - fr);
+        img += vec3(max(fringe, 0.0), 0.0, max(-fringe, 0.0)) * 1.6 * (0.4 + dot(img, vec3(0.33)));
+        float depthShade = 0.35 + 0.65 * h0;                       // the deep parts dimmer
+        float grain = 0.85 + 0.3 * hash2(floor(hp * 9.0));         // the burn's speckle
+        vec3 pastel = mix(vec3(0.55, 0.62, 0.95), vec3(1.0, 0.6, 0.72), h0) * min(room(Ns, 4.0) * uMirror * 0.3, vec3(0.3));
+        vec3 holoCol = (min(img * 0.2 * grain, vec3(0.95)) + pastel) * depthShade * uTint + mirror * 0.18;
+        float onLabel = smoothstep(23.0 - aa, 23.0 + aa, r) * (1.0 - smoothstep(58.6 - aa, 58.6 + aa, r));
+        col = mix(col, holoCol, onLabel);
+      } else if (uFace > 0.5 && uStickers > 0.5) {
         // the label is stickers: die-cut, standing up off the metal, which shows (and glistens) between them
         vec2 uv = vLocal / (2.0 * ${DISC.toFixed(1)}) + 0.5;
         vec4 art = texture(uArt, uv);
@@ -1176,6 +1282,7 @@ function setRelease(i) {
   discUniforms.uArt.value = c.art;
   discUniforms.uRelief.value = c.relief ?? c.art;
   discUniforms.uStickers.value = c.relief ? 1 : 0;
+  discUniforms.uShape.value = i % 4;
   discUniforms.uTint.value.setRGB(...c.metal);
   bookletFront.material.map = c.cover;
   bookletFront.material.needsUpdate = true;
