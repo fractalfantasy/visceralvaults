@@ -315,7 +315,8 @@ const discUniforms = {
   uRainbow: { value: 2.0 },  // the tracks' colours
   uHolo: { value: HOLO ? 1 : 0 },   // /holo: the label is a parallax hologram of 3D shapes
   uShape: { value: 0 },             // which shapes (one set per release)
-  uDepth: { value: 15.0 },          // how deep the hologram's scene is, in mm
+  uDepth: { value: 15.0 },
+  uDepthMap: { value: null },       // discs/<id>-depth.webp: each sticker's depth          // how deep the hologram's scene is, in mm
 };
 const discShader = {
   vertexShader: /* glsl */`
@@ -354,6 +355,7 @@ const discShader = {
     uniform float uHolo;
     uniform float uShape;
     uniform float uDepth;
+    uniform sampler2D uDepthMap;
     varying vec3 vWorld;
     varying vec3 vN;
     varying vec3 vRad;
@@ -430,13 +432,14 @@ const discShader = {
       return clamp(h, 0.0, 1.0);
     }
     float sceneH(vec2 p) {
-      float h = shapes(p) * 0.62;
+      float h = shapes(p) * 0.5;
       if (uStickers > 0.5) {         // the release's stickers, floating over the shapes as pillows
         vec2 uv = p / (2.0 * ${DISC.toFixed(1)}) + 0.5;
-        vec4 art = textureLod(uArt, uv, 1.5);
-        float pil = textureLod(uRelief, uv, 3.0).r;
-        float lum = dot(art.rgb, vec3(0.299, 0.587, 0.114));   // the picture itself, embossed on the sticker's top
-        h = mix(h, 0.7 + 0.2 * pil + 0.1 * lum, smoothstep(0.35, 0.65, art.a));
+        // each element's own depth (Depth Anything, run on it alone: docs/vv-cd-art/depth.py), rising out of the
+        // shapes as a relief of the picture rather than a block: its edge rolls down into them
+        float m = smoothstep(0.08, 0.92, textureLod(uArt, uv, 2.5).a);
+        float dep = textureLod(uDepthMap, uv, 0.5).r;
+        h = mix(h, 0.34 + 0.66 * dep, m);
       }
       return h;
     }
@@ -502,6 +505,10 @@ const discShader = {
         float fringe = sceneH(hp + fr) - sceneH(hp - fr);
         img += vec3(max(fringe, 0.0), 0.0, max(-fringe, 0.0)) * 1.6 * (0.4 + dot(img, vec3(0.33)));
         float depthShade = 0.35 + 0.65 * h0;                       // the deep parts dimmer
+        if (uStickers > 0.5) {                                     // the picture itself, in tones of the light
+          vec4 art = texture(uArt, hp / (2.0 * ${DISC.toFixed(1)}) + 0.5);
+          depthShade *= mix(1.0, 0.6 + 0.9 * dot(art.rgb, vec3(0.299, 0.587, 0.114)), art.a);
+        }
         float grain = 0.85 + 0.3 * hash2(floor(hp * 9.0));         // the burn's speckle
         vec3 pastel = mix(vec3(0.55, 0.62, 0.95), vec3(1.0, 0.6, 0.72), h0) * min(room(Ns, 4.0) * uMirror * 0.3, vec3(0.3));
         vec3 holoCol = (min(img * 0.2 * grain, vec3(0.95)) + pastel) * depthShade * uTint + mirror * 0.18;
@@ -795,7 +802,8 @@ function releaseTextures(i) {
     const r = releases[i];
     const cover = texture(`covers/${r.id}.webp${V}`, true);
     loaded.set(i, DISCS[r.id]
-      ? { cover, art: texture(`discs/${r.id}.webp${V}`, true), relief: texture(`discs/${r.id}-relief.webp${V}`, false), metal: DISCS[r.id].metal }
+      ? { cover, art: texture(`discs/${r.id}.webp${V}`, true), relief: texture(`discs/${r.id}-relief.webp${V}`, false),
+          depth: HOLO ? texture(`discs/${r.id}-depth.webp${V}`, false) : null, metal: DISCS[r.id].metal }
       : { cover, art: cover, relief: null, metal: [1, 1, 1] });
   }
   return loaded.get(i);
@@ -1283,6 +1291,7 @@ function setRelease(i) {
   discUniforms.uRelief.value = c.relief ?? c.art;
   discUniforms.uStickers.value = c.relief ? 1 : 0;
   discUniforms.uShape.value = i % 4;
+  discUniforms.uDepthMap.value = c.depth ?? c.art;
   discUniforms.uTint.value.setRGB(...c.metal);
   bookletFront.material.map = c.cover;
   bookletFront.material.needsUpdate = true;
