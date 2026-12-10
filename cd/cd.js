@@ -431,17 +431,22 @@ const discShader = {
       }
       return clamp(h, 0.0, 1.0);
     }
-    float sceneH(vec2 p) {
-      float h = shapes(p) * 0.5;
-      if (uStickers > 0.5) {         // the release's stickers, floating over the shapes as pillows
-        vec2 uv = p / (2.0 * ${DISC.toFixed(1)}) + 0.5;
-        // each element's own depth (Depth Anything, run on it alone: docs/vv-cd-art/depth.py), rising out of the
-        // shapes as a relief of the picture rather than a block: its edge rolls down into them
-        float m = smoothstep(0.08, 0.92, textureLod(uArt, uv, 2.5).a);
-        float dep = textureLod(uDepthMap, uv, 0.5).r;
-        h = mix(h, 0.34 + 0.66 * dep, m);
+    // The scene is two things. Behind: the shapes, a height field. In front: the release's elements, each a
+    // thin relief floating on its own over the shapes (nothing joins it to them: where its depth map is black
+    // there is no wall down, the eye passes under its edge). Its depth is Depth Anything's, run on it alone
+    // (docs/vv-cd-art/depth.py).
+    const float FLOAT_AT = 0.6, RELIEF = 0.4, THICK = 0.075;
+    float bgH(vec2 p) { return shapes(p) * 0.4; }
+    float stickH(vec2 p) { return FLOAT_AT + RELIEF * textureLod(uDepthMap, p / (2.0 * ${DISC.toFixed(1)}) + 0.5, 0.5).r; }
+    float surf(vec2 p, float kind) { return kind > 0.5 ? stickH(p) : bgH(p); }
+    bool inside(vec2 p, float z, out float kind) {
+      kind = 0.0;
+      if (uStickers > 0.5 && z > FLOAT_AT - THICK - 0.01) {
+        float hs = stickH(p);
+        if (z <= hs && z >= hs - THICK && textureLod(uArt, p / (2.0 * ${DISC.toFixed(1)}) + 0.5, 1.0).a > 0.5) { kind = 1.0; return true; }
+        return false;
       }
-      return h;
+      return z <= bgH(p);
     }
 
     void main() {
@@ -471,21 +476,21 @@ const discShader = {
         vec3 vt = vec3(dot(V, Tx), dot(V, Ty), max(dot(V, N), 0.22));
         vec2 slope = -vt.xy / vt.z * uDepth;
         const float LIFT = 0.42;     // the plane of the disc sits this far down the scene: the tops float over it
-        float d = 0.0, pd = 0.0; vec2 hp = vLocal;
-        for (int i = 0; i < 28; i++) {
-          d = float(i) / 27.0;
+        float d = 0.0, pd = 0.0, kind = 0.0, k2 = 0.0; vec2 hp = vLocal;
+        for (int i = 0; i < 40; i++) {
+          d = float(i) / 39.0;
           hp = vLocal + slope * (d - LIFT);
-          if (1.0 - d <= sceneH(hp)) break;
+          if (inside(hp, 1.0 - d, kind)) break;
           pd = d;
         }
-        for (int i = 0; i < 4; i++) {   // refine between the last two steps
+        for (int i = 0; i < 5; i++) {   // refine between the last two steps
           float md = 0.5 * (pd + d);
-          if (1.0 - md <= sceneH(vLocal + slope * (md - LIFT))) d = md; else pd = md;
+          if (inside(vLocal + slope * (md - LIFT), 1.0 - md, k2)) { d = md; kind = k2; } else pd = md;
         }
         hp = vLocal + slope * (d - LIFT);
-        float h0 = sceneH(hp);
+        float h0 = surf(hp, kind);
         float e = 0.7;
-        float hx = sceneH(hp + vec2(e, 0.0)), hy = sceneH(hp + vec2(0.0, e));
+        float hx = surf(hp + vec2(e, 0.0), kind), hy = surf(hp + vec2(0.0, e), kind);
         vec3 n = normalize(vec3(-(hx - h0) / e * uDepth, -(hy - h0) / e * uDepth, 1.0));
         vec3 Ns = normalize(Tx * n.x + Ty * n.y + N * n.z);
         // the picture is made of light the gratings throw from the lamps: each lamp shades the shapes, in the
@@ -502,12 +507,14 @@ const discShader = {
         }
         // the colours part at the edges, as each wavelength leaves at its own angle
         vec2 fr = normalize(slope + vec2(1e-4)) * 0.9;
-        float fringe = sceneH(hp + fr) - sceneH(hp - fr);
+        float fringe = surf(hp + fr, kind) - surf(hp - fr, kind);
         img += vec3(max(fringe, 0.0), 0.0, max(-fringe, 0.0)) * 1.6 * (0.4 + dot(img, vec3(0.33)));
         float depthShade = 0.35 + 0.65 * h0;                       // the deep parts dimmer
-        if (uStickers > 0.5) {                                     // the picture itself, in tones of the light
+        if (kind > 0.5) {                                          // the picture itself, in tones of the light
           vec4 art = texture(uArt, hp / (2.0 * ${DISC.toFixed(1)}) + 0.5);
-          depthShade *= mix(1.0, 0.6 + 0.9 * dot(art.rgb, vec3(0.299, 0.587, 0.114)), art.a);
+          depthShade *= 0.6 + 0.9 * dot(art.rgb, vec3(0.299, 0.587, 0.114));
+        } else if (uStickers > 0.5) {                              // the elements' soft shadows on the shapes below
+          depthShade *= 1.0 - 0.45 * textureLod(uArt, (hp + vec2(1.2, -1.6)) / (2.0 * ${DISC.toFixed(1)}) + 0.5, 3.5).a;
         }
         float grain = 0.85 + 0.3 * hash2(floor(hp * 9.0));         // the burn's speckle
         vec3 pastel = mix(vec3(0.55, 0.62, 0.95), vec3(1.0, 0.6, 0.72), h0) * min(room(Ns, 4.0) * uMirror * 0.3, vec3(0.3));
@@ -795,7 +802,7 @@ const texture = (url, srgb) => {
 // when it first comes up, so the one on screen isn't kept waiting behind the rest; the others follow, one at a
 // time, once it's in.
 const BOOKLETS = { jashim: 'booklets/jashim.jpg' };
-const V = '?v=7';   // bump when a picture changes, so browsers don't keep the old one
+const V = '?v=8';   // bump when a picture changes, so browsers don't keep the old one
 const loaded = new Map();
 function releaseTextures(i) {
   if (!loaded.has(i)) {
