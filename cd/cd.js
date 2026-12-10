@@ -300,6 +300,8 @@ tray.add(part(slab(roundRect(W, H, R), 1.1, -5), sheet));
 }
 
 // the disc: label and data faces (one shader), a polished edge, a clear hub
+// /holo: these discs' shapes are liquid; the others keep their own
+const LIQUID = new Set(['worst-vocal-dub', 'yea-hoe', 'one', 'yea-hoe-mixes', 'ww4', 'yo-se', 'jashim']);
 const HOLO = !!window.VV_HOLO || new URLSearchParams(location.search).has('holo');
 const discUniforms = {
   uArt: { value: null },
@@ -315,6 +317,8 @@ const discUniforms = {
   uRainbow: { value: 2.0 },  // the tracks' colours
   uHolo: { value: HOLO ? 1 : 0 },   // /holo: the label is a parallax hologram of 3D shapes
   uShape: { value: 0 },             // which shapes (one set per release)
+  uSeed: { value: 0 },
+  uTime: { value: 0 },
   uDepth: { value: 15.0 },
   uDepthMap: { value: null },       // discs/<id>-depth.webp: each sticker's depth          // how deep the hologram's scene is, in mm
 };
@@ -354,6 +358,8 @@ const discShader = {
     uniform float uRainbow;
     uniform float uHolo;
     uniform float uShape;
+    uniform float uSeed;
+    uniform float uTime;
     uniform float uDepth;
     uniform sampler2D uDepthMap;
     varying vec3 vWorld;
@@ -395,6 +401,14 @@ const discShader = {
     float stairs(float x, float n) { float v = x * n; return (floor(v) + smoothstep(0.0, 0.22, fract(v))) / n; }
     // the scene's height (0 deep .. 1 near) at a point of the disc, in mm
     float shapes(vec2 p) {
+      if (uShape > 3.5) {            // liquid: pools of mercury, folding into each other and slowly flowing
+        vec2 q = p / 16.0 + uSeed * 3.7;
+        float t = uTime * 0.14;
+        for (int i = 0; i < 3; i++) q += 0.6 * sin(q.yx * 1.6 + t + float(i) * 1.9 + uSeed);
+        float w = 0.5 + 0.25 * sin(q.x * 1.25 + sin(q.y * 1.1 - t)) + 0.25 * sin(q.y * 1.4 + 1.7 + sin(q.x * 0.9 + t * 0.7));
+        float pool = smoothstep(0.3, 0.62, w);                 // a rounded meniscus at each pool's edge
+        return pool * (0.55 + 0.45 * w) + 0.06 * sin(q.x * 5.0 + q.y * 4.0 + t * 2.0) * pool;   // and ripples on top
+      }
       if (uShape < 0.5) {            // stepped temples, with stairs up each side
         vec2 g = p / 27.0 + 0.5; vec2 id = floor(g); vec2 f = fract(g) - 0.5;
         float k = hash2(id);
@@ -1297,7 +1311,8 @@ function setRelease(i) {
   discUniforms.uArt.value = c.art;
   discUniforms.uRelief.value = c.relief ?? c.art;
   discUniforms.uStickers.value = c.relief ? 1 : 0;
-  discUniforms.uShape.value = i % 4;
+  discUniforms.uShape.value = LIQUID.has(r.id) ? 4 : i % 4;
+  discUniforms.uSeed.value = i;
   discUniforms.uDepthMap.value = c.depth ?? c.art;
   discUniforms.uTint.value.setRGB(...c.metal);
   bookletFront.material.map = c.cover;
@@ -1689,6 +1704,7 @@ renderer.setAnimationLoop(() => {
   disc.rotation.set(0, 0, state.discAngle - turn);  // the disc's art stays upright
   // Left alone for a few seconds, the case drifts: a slow, small turn and tilt (two slow waves, so it never quite
   // repeats) that walks the studio's highlights across the lid and the disc. A touch takes over at once.
+  discUniforms.uTime.value = time;
   const idleFor = (performance.now() - lastTouch) / 1000;
   state.idle += ((idleFor > 2.5 ? 1 : 0) - state.idle) * Math.min(1, dt * (idleFor > 2.5 ? 0.35 : 4));
   const driftYaw = (Math.sin(time * 0.19) * 0.17 + Math.sin(time * 0.083 + 1.3) * 0.08) * state.idle;
