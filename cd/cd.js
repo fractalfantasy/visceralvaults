@@ -700,6 +700,17 @@ bookletFront.position.z = 0.12;
 const bookletInside = part(bookletPlane(), new THREE.MeshPhysicalMaterial({ roughness: 0.75, specularIntensity: 0.15, envMapIntensity: 0.3 }));
 bookletInside.rotation.y = Math.PI; // facing into the case
 booklet.add(bookletFront, bookletInside);
+// /holo: a stapled booklet, as most CDs came with: two wire staples round the fold (the front's left edge, so on
+// the right of the page inside)
+if (HOLO) {
+  const wire = new THREE.MeshPhysicalMaterial({ color: 0x8d939b, metalness: 1, roughness: 0.42, envMapIntensity: 0.6 });
+  for (const y of [-1, 1]) {
+    const staple = part(new THREE.CapsuleGeometry(0.3, 11, 4, 10), wire);
+    staple.scale.set(1, 1, 0.8);
+    staple.position.set(-BOOK_W / 2 + 0.25, y * BOOK_H * 0.25, 0.06);
+    booklet.add(staple);
+  }
+}
 
 // ---------------------------------------------------------------- the frame: high range, then flares, then the screen
 const hdr = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
@@ -1032,6 +1043,16 @@ function darkInk(g) {
   Object.defineProperty(g, 'fillStyle', { get() { return d.get.call(this); }, set(c) { d.set.call(this, darkGrey(c)); } });
   return g;
 }
+// the fold down the page's right edge (where the staples are): the paper rolls away into it
+function foldEdge(g, N) {
+  const x0 = N - 46, shade = g.createLinearGradient(x0, 0, N, 0);
+  shade.addColorStop(0, 'rgba(0,0,0,0)');
+  shade.addColorStop(0.7, DARK_PAGE ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.06)');
+  shade.addColorStop(0.86, DARK_PAGE ? 'rgba(255,255,255,0.16)' : 'rgba(255,255,255,0.5)');
+  shade.addColorStop(1, 'rgba(0,0,0,0.45)');
+  g.fillStyle = shade;
+  g.fillRect(x0, 0, 46, N);
+}
 const insidePages = new Map();
 function insidePage(r) {
   if (insidePages.has(r.id)) return insidePages.get(r.id);
@@ -1052,6 +1073,7 @@ function insidePage(r) {
     const g = DARK_PAGE ? darkInk(canvas.getContext('2d')) : canvas.getContext('2d');
     if (notes && notes.cat !== 'VV007') {
       pressPage(g, N, r, notes, { photo, logo, titleArt, square: !notes.photo });
+      if (HOLO) foldEdge(g, N);
       t.needsUpdate = true;
       return;
     }
@@ -1135,6 +1157,7 @@ function insidePage(r) {
     g.fillStyle = '#6a6a6a';
     const year = y || new Date().getFullYear();
     g.fillText([r.credit, `℗ & © ${year} Visceral Vaults, a sublabel of Fractal Fantasy`].filter(Boolean).join('   ·   '), M, N - M);
+    if (HOLO) foldEdge(g, N);
     t.needsUpdate = true;
   });
   return t;
