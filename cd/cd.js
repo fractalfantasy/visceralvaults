@@ -965,7 +965,7 @@ function outlined(text, size, line) {
   const solid = layer();
   const sg = solid.getContext('2d');
   sg.font = probe.font;
-  sg.fillStyle = '#111';
+  sg.fillStyle = DARK_PAGE ? '#f2f2f2' : '#111';
   sg.save();
   sg.translate(pad, pad + size * 0.86);
   sg.scale(1.8, 1);
@@ -1014,6 +1014,24 @@ function chromeText(g, text, x, y, h, draw = true) {
   }
   return w - h * 0.06;
 }
+// /holo: the inside pages are black with white type. Every grey a page is set in is turned over (paper to black,
+// ink to white, the greys between to match); pictures, chrome lettering and title art are drawn as they are.
+const DARK_PAGE = HOLO;
+const darkGrey = (c) => {
+  const m = typeof c === 'string' && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(c);
+  if (!m) return c;
+  const h = m[1].length === 3 ? [...m[1]].map(x => x + x).join('') : m[1];
+  const v = [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16));
+  if (Math.max(...v) - Math.min(...v) > 24) return c;                    // a colour, not a grey: left alone
+  const l = 255 - Math.round((v[0] + v[1] + v[2]) / 3);
+  const o = l < 24 ? 0 : l;
+  return `rgb(${o},${o},${o})`;
+};
+function darkInk(g) {
+  const d = Object.getOwnPropertyDescriptor(CanvasRenderingContext2D.prototype, 'fillStyle');
+  Object.defineProperty(g, 'fillStyle', { get() { return d.get.call(this); }, set(c) { d.set.call(this, darkGrey(c)); } });
+  return g;
+}
 const insidePages = new Map();
 function insidePage(r) {
   if (insidePages.has(r.id)) return insidePages.get(r.id);
@@ -1031,7 +1049,7 @@ function insidePage(r) {
   const titleArt = (notes?.title || []).map(load);
   const glyphs = [...new Set(`${r.artist} ${r.title}`.toUpperCase())].map(chromeGlyph).filter(Boolean);
   Promise.all([fontsReady, ...[wordmark, photo, logo, ...titleArt, ...glyphs].filter(Boolean).map(im => im.decode().catch(() => {}))]).then(() => {
-    const g = canvas.getContext('2d');
+    const g = DARK_PAGE ? darkInk(canvas.getContext('2d')) : canvas.getContext('2d');
     if (notes && notes.cat !== 'VV007') {
       pressPage(g, N, r, notes, { photo, logo, titleArt, square: !notes.photo });
       t.needsUpdate = true;
