@@ -318,7 +318,7 @@ const discUniforms = {
   uHolo: { value: HOLO ? 1 : 0 },   // /holo: the label is a parallax hologram of 3D shapes
   uShape: { value: 0 },             // which shapes (one set per release)
   uSeed: { value: 0 },
-  uDepth: { value: 15.0 },
+  uDepth: { value: 7.5 },
   uDepthMap: { value: null },       // discs/<id>-depth.webp: each sticker's depth          // how deep the hologram's scene is, in mm
 };
 const discShader = {
