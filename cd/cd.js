@@ -301,7 +301,7 @@ tray.add(part(slab(roundRect(W, H, R), 1.1, -5), sheet));
 
 // the disc: label and data faces (one shader), a polished edge, a clear hub
 // /holo: these discs' shapes are liquid; the others keep their own
-const LIQUID = { ww4: 4, jashim: 5, 'yea-hoe-mixes': 6, one: 6, 'yo-se': 7, 'yea-hoe': 8, 'worst-vocal-dub': 8 };   // 4 pools, 5 beads, 6 marbled, 7 rings, 8 drips
+const LIQUID = { ww4: 4, 'yea-hoe': 4, jashim: 5, 'worst-vocal-dub': 5, 'yea-hoe-mixes': 6, one: 6, 'yo-se': 7 };   // 4 pools, 5 beads, 6 marbled, 7 rings
 const HOLO = !!window.VV_HOLO || new URLSearchParams(location.search).has('holo');
 const discUniforms = {
   uArt: { value: null },
@@ -430,7 +430,7 @@ const discShader = {
           float vein = 1.0 - abs(w);
           return 0.12 + 0.88 * vein * vein * (3.0 - 2.0 * vein);
         }
-        if (uShape < 7.5) {          // rings from drops landing, crossing each other
+        {                            // rings from drops landing, crossing each other
           float h = 0.0;
           for (int i = 0; i < 3; i++) {
             float fi = float(i) + uSeed * 5.0;
@@ -440,28 +440,6 @@ const discShader = {
           }
           return clamp(0.5 + 0.42 * h, 0.0, 1.0);
         }
-        // drips running out from the middle: wandering trails that thin out, each ending in a fat drop
-        float r = length(p), a = atan(p.y, p.x), n = 20.0;
-        float h = 0.7 * (1.0 - smoothstep(24.0, 33.0, r + 2.5 * sin(a * 7.0 + uSeed)));   // the pool they run from
-        for (int j = -1; j <= 1; j++) {
-          float id = mod(floor(a / 6.2831853 * n) + float(j), n);
-          float k1 = hash2(vec2(id, uSeed)), k2 = hash2(vec2(id, uSeed + 4.0)), k3 = hash2(vec2(id, uSeed + 9.0));
-          float ac = (id + 0.5 + 0.6 * (k1 - 0.5)) / n * 6.2831853;
-          float len = 33.0 + 23.0 * k2, wd = 1.3 + 1.5 * k3;
-          vec2 dir = vec2(cos(ac), sin(ac));
-          float along = dot(p, dir);
-          float side = dot(p, vec2(-dir.y, dir.x)) - 1.6 * sin(along * 0.16 + id * 2.1) * smoothstep(26.0, 40.0, along);
-          float u = clamp((along - 24.0) / (len - 24.0), 0.0, 1.0);
-          float w = wd * mix(1.5, 0.45, smoothstep(0.0, 0.85, u));                        // the trail thins as it runs
-          float t = side / w;
-          float trail = (along > 0.0 && along < len) ? (0.28 + 0.3 * (1.0 - u)) * sqrt(max(1.0 - t * t, 0.0)) : 0.0;
-          vec2 e = vec2((along - len) / (wd * 2.6), side / (wd * 1.7));                   // the drop, longer than wide
-          e.x *= e.x < 0.0 ? 0.6 : 1.0;                                                   // and drawn out behind
-          float drop = (0.5 + 0.16 * wd) * sqrt(max(1.0 - dot(e, e), 0.0));
-          float m = max(trail, drop);
-          h = max(h, m) + 0.12 * min(h, m);                                               // run together softly
-        }
-        return min(h, 1.0);
       }
       if (uShape < 0.5) {            // stepped temples, with stairs up each side
         vec2 g = p / 27.0 + 0.5; vec2 id = floor(g); vec2 f = fract(g) - 0.5;
